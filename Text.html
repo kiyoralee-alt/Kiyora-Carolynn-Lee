@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Smart Notes — Text + Transparent Scribble Overlay</title>
+
+  <!-- Quill CSS -->
+  <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
+
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Roboto&family=Lato&family=Merriweather&family=Montserrat&family=Courier+Prime&family=Indie+Flower&display=swap" rel="stylesheet">
+
+  <style>
+    :root{
+      --bg: #f6f7fb;
+      --card: #fff;
+      --border: #e6e9ee;
+      --accent: #3b82f6;
+    }
+    html,body{height:100%;margin:0;}
+    body{
+      background: var(--bg);
+      font-family: "Roboto", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      display:flex;
+      flex-direction:column;
+      min-height:100vh;
+    }
+
+    /* Top toolbar (quill + custom controls) */
+    #toolbar {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 900;
+      display:flex;
+      gap:8px;
+      align-items:center;
+      padding:8px 12px;
+      box-shadow: 0 1px 0 rgba(0,0,0,0.03);
+      flex-wrap:wrap;
+    }
+
+    /* Editor card (wrap both Quill editor and overlay canvas) */
+    #editor-wrap {
+      margin: 18px auto;
+      width: 96%;
+      max-width: 1400px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(12,20,30,0.04);
+      overflow: visible;
+      position: relative;
+    }
+
+    /* Quill editor area */
+    #editor {
+      padding: 34px;
+      min-height: 68vh;
+      box-sizing: border-box;
+      background: transparent; /* so overlay feels like paper on top */
+      /* keep text readable */
+      color: #111;
+    }
+
+    /* Overlay canvas — positioned inside editor-wrap */
+    #overlayCanvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none; /* disabled until scribble active */
+      touch-action: none;
+      z-index: 200; /* above content but below floating controls */
+    }
+
+    /* Floating scribble controls (bottom-right) */
+    #scribble-controls {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      z-index: 310;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      padding: 8px;
+      background: rgba(255,255,255,0.95);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 8px 20px rgba(12,20,30,0.08);
+      visibility: hidden;
+    }
+    #scribble-controls input[type="number"]{
+      width:68px;
+      padding:6px;
+      border-radius:6px;
+      border:1px solid #ddd;
+    }
+    #scribble-controls select, #scribble-controls input[type="color"], #scribble-controls button {
+      border-radius: 8px;
+      padding:6px 8px;
+      border:1px solid #ddd;
+      background:white;
+      cursor:pointer;
+    }
+
+    /* Export dropdown */
+    .export-menu { position: relative; }
+    .export-dropdown {
+      position: absolute;
+      right: 0;
+      top: 40px;
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.08);
+      display: none;
+      z-index: 1000;
+      padding: 6px;
+      min-width: 190px;
+    }
+    .export-dropdown button {
+      display:block;
+      width:100%;
+      text-align:left;
+      padding: 8px 10px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    .export-dropdown button:hover { background: #f3f6ff; }
+
+    /* Map quill font classes to actual Google fonts */
+    .ql-font-roboto { font-family: 'Roboto', sans-serif; }
+    .ql-font-lato { font-family: 'Lato', sans-serif; }
+    .ql-font-merriweather { font-family: 'Merriweather', serif; }
+    .ql-font-montserrat { font-family: 'Montserrat', sans-serif; }
+    .ql-font-courier-prime { font-family: 'Courier Prime', monospace; }
+    .ql-font-indie-flower { font-family: 'Indie Flower', cursive; }
+
+    /* Minor responsive tweaks */
+    @media (max-width:700px){
+      #editor { padding: 18px; min-height:56vh; }
+      #scribble-controls { right: 8px; bottom: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Toolbar -->
+  <div id="toolbar">
+    <!-- Quill controls (font, size, bold, italic, etc.) -->
+    <span class="ql-formats">
+      <select class="ql-font" title="Font"></select>
+      <select class="ql-size" title="Size"></select>
+    </span>
+
+    <span class="ql-formats">
+      <button class="ql-bold" title="Bold"></button>
+      <button class="ql-italic" title="Italic"></button>
+      <button class="ql-underline" title="Underline"></button>
+    </span>
+
+    <span class="ql-formats">
+      <select class="ql-color" title="Text color"></select>
+      <select class="ql-background" title="Highlight color"></select>
+    </span>
+
+    <span class="ql-formats">
+      <button class="ql-list" value="ordered" title="Numbered list"></button>
+      <button class="ql-list" value="bullet" title="Bullet list"></button>
+      <button class="ql-indent" value="-1" title="Outdent"></button>
+      <button class="ql-indent" value="+1" title="Indent"></button>
+    </span>
+
+    <span class="ql-formats">
+      <button class="ql-align" value="" title="Left"></button>
+      <button class="ql-align" value="center" title="Center"></button>
+      <button class="ql-align" value="right" title="Right"></button>
+      <button class="ql-align" value="justify" title="Justify"></button>
+    </span>
+
+    <!-- Line spacing dropdown (numbers) -->
+    <span class="ql-formats">
+      <select class="ql-lineheight" title="Line spacing"></select>
+    </span>
+
+    <!-- Export + Scribble + Save on the right -->
+    <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+      <div class="export-menu">
+        <button id="exportBtn" title="Export options">Export ▾</button>
+        <div class="export-dropdown" id="exportDropdown" role="menu" aria-hidden="true">
+          <button id="exportPdf">Export as PDF</button>
+          <button id="exportPng">Export as PNG</button>
+          <button id="exportJpg">Export as JPG</button>
+          <hr style="margin:6px 0;border:none;border-top:1px solid var(--border)">
+          <button id="exportScribble">Export Scribble Only (PNG)</button>
+        </div>
+      </div>
+
+      <button id="toggleScribble" title="Toggle Scribble (overlay)">✏️ Scribble</button>
+      <button id="saveBtn" title="Save to browser">Save</button>
+    </div>
+  </div>
+
+  <!-- Editor container (Quill editor + overlay canvas + scribble controls) -->
+  <div id="editor-wrap">
+    <div id="editor"></div>
+
+    <!-- overlay canvas sits on top of editor (transparent) -->
+    <canvas id="overlayCanvas"></canvas>
+
+    <!-- floating scribble controls (bottom-right) -->
+    <div id="scribble-controls" aria-hidden="true">
+      <select id="tool" title="Tool">
+        <option value="pencil">✏️ Pencil</option>
+        <option value="pen">🖊️ Pen</option>
+        <option value="marker">🖍️ Marker</option>
+        <option value="fountain">🪶 Fountain</option>
+        <option value="crayon">🖌️ Crayon</option>
+      </select>
+      <input id="color" type="color" title="Color" value="#000000">
+      <input id="size" type="number" min="1" max="80" value="3" title="Stroke size (px)">
+      <button id="eraser" title="Eraser">🧽</button>
+      <button id="undo" title="Undo last scribble">↩️</button>
+      <button id="clear" title="Clear scribble">🗑️</button>
+    </div>
+  </div>
+
+  <!-- Dependencies -->
+  <script src="https://cdn.quilljs.com/1.3.6/quill.js"></script>
+  <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <script>
+    /***************************
+     *  QUILL (editor) SETUP
+     ***************************/
+    // Register font whitelist
+    const Font = Quill.import('formats/font');
+    Font.whitelist = ['roboto','lato','merriweather','montserrat','courier-prime','indie-flower','serif','sans-serif','monospace'];
+    Quill.register(Font, true);
+
+    // Register line-height attribute
+    const Parchment = Quill.import('parchment');
+    const LineHeight = new Parchment.Attributor.Style('lineheight', 'line-height', { scope: Parchment.Scope.BLOCK });
+    Quill.register(LineHeight, true);
+
+    // Initialize Quill
+    const quill = new Quill('#editor', {
+      theme: 'snow',
+      modules: { toolbar: '#toolbar' }
+    });
+
+    // Populate font picker with labels
+    const fontSelect = document.querySelector('.ql-font');
+    const fontList = [
+      {key:'roboto', label:'Roboto'},
+      {key:'lato', label:'Lato'},
+      {key:'merriweather', label:'Merriweather'},
+      {key:'montserrat', label:'Montserrat'},
+      {key:'courier-prime', label:'Courier Prime'},
+      {key:'indie-flower', label:'Indie Flower'},
+      {key:'serif', label:'Serif'},
+      {key:'sans-serif', label:'Sans Serif'},
+      {key:'monospace', label:'Monospace'}
+    ];
+    fontSelect.innerHTML = '';
+    fontList.forEach(f => {
+      const o = document.createElement('option');
+      o.value = f.key;
+      o.textContent = f.label;
+      fontSelect.appendChild(o);
+    });
+
+    // Size options: keep the classic small/normal/large/huge
+    const sizeSelect = document.querySelector('.ql-size');
+    sizeSelect.innerHTML = '';
+    ['small','normal','large','huge'].forEach(v=>{
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = v;
+      sizeSelect.appendChild(o);
+    });
+
+    // Line spacing dropdown (numbers) — wired to 'lineheight' attributor
+    const lhSelect = document.querySelector('.ql-lineheight');
+    const lineOptions = ['', '1', '1.15', '1.5', '2'];
+    lhSelect.innerHTML = '';
+    lineOptions.forEach(v => {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = v === '' ? 'Line spacing' : v;
+      lhSelect.appendChild(o);
+    });
+    lhSelect.addEventListener('change', function(){
+      const val = this.value || false; // false removes attribute
+      quill.format('lineheight', val);
+    });
+
+    // Auto-save Quill to localStorage (and restore on load)
+    function saveQuill(){
+      try {
+        localStorage.setItem('quill-delta', JSON.stringify(quill.getContents()));
+      } catch(e){}
+    }
+    quill.on('text-change', saveQuill);
+    const saved = localStorage.getItem('quill-delta');
+    if (saved) {
+      try { quill.setContents(JSON.parse(saved)); } catch(e){ /* ignore */ }
+    }
+
+    /***************************
+     *  SCRIBBLE OVERLAY SETUP
+     ***************************/
+    const editorWrap = document.getElementById('editor-wrap');
+    const overlay = document.getElementById('overlayCanvas');
+    const scribbleControls = document.getElementById('scribble-controls');
+    const toggleScribbleBtn = document.getElementById('toggleScribble');
+    const exportBtn = document.getElementById('exportBtn');
+    const exportDropdown = document.getElementById('exportDropdown');
+    const saveBtn = document.getElementById('saveBtn');
+
+    const toolEl = document.getElementById('tool');
+    const colorEl = document.getElementById('color');
+    const sizeEl = document.getElementById('size');
+    const eraserBtn = document.getElementById('eraser');
+    const undoBtn = document.getElementById('undo');
+    const clearBtn = document.getElementById('clear');
+
+    let ctx = overlay.getContext('2d');
+    let scribbleActive = false;
+    let drawing = false;
+    let erasing = false;
+
+    // history for undo
+    const history = [];
+    const HISTORY_LIMIT = 40;
+
+    // Resize overlay to match editorWrap content area (use DPR for crispness)
+    function setOverlaySize(){
+      const rect = editorWrap.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      overlay.style.width = rect.width + 'px';
+      overlay.style.height = rect.height + 'px';
+      overlay.width = Math.round(rect.width * dpr);
+      overlay.height = Math.round(rect.height * dpr);
+      // scale drawing coordinates so we can use CSS pixel coords
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    setTimeout(setOverlaySize, 120);
+    window.addEventListener('resize', setOverlaySize);
+
+    // pointer helpers (work for mouse & touch)
+    function getPointerPos(evt){
+      const rect = overlay.getBoundingClientRect();
+      if (evt.touches && evt.touches[0]) {
+        return { x: evt.touches[0].clientX - rect.left, y: evt.touches[0].clientY - rect.top };
+      }
+      return { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+    }
+
+    // create crayon texture pattern (CSS pixels)
+    function createCrayonPattern(color){
+      const p = document.createElement('canvas');
+      p.width = p.height = 12;
+      const pc = p.getContext('2d');
+      pc.fillStyle = color;
+      pc.fillRect(0,0,12,12);
+      // speckles
+      for(let i=0;i<26;i++){
+        pc.fillStyle = 'rgba(255,255,255,0.15)';
+        pc.fillRect(Math.random()*12, Math.random()*12, 1,1);
+      }
+      return ctx.createPattern(p,'repeat');
+    }
+
+    // Save current overlay image to history (for undo)
+    function pushHistory(){
+      try {
+        if (history.length >= HISTORY_LIMIT) history.shift();
+        history.push(overlay.toDataURL());
+      } catch(e) { /* ignore storage errors */ }
+    }
+
+    function undoScribble(){
+      if (history.length === 0) {
+        ctx.clearRect(0,0,overlay.width, overlay.height);
+        return;
+      }
+      const last = history.pop();
+      const img = new Image();
+      img.onload = function(){
+        ctx.clearRect(0,0,overlay.width, overlay.height);
+        // draw scaled considering transform set earlier (ctx scaled by dpr)
+        const dpr = window.devicePixelRatio || 1;
+        ctx.drawImage(img, 0, 0, overlay.width / dpr, overlay.height / dpr);
+      };
+      img.src = last;
+    }
+
+    // Set the active pen tool (style)
+    function setDrawingTool(){
+      erasing = false;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineJoin = ctx.lineCap = 'round';
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+
+      const tool = toolEl.value;
+      const size = Math.max(1, Number(sizeEl.value) || 3);
+      if (tool === 'pencil') {
+        ctx.strokeStyle = colorEl.value;
+        ctx.lineWidth = size;
+        ctx.globalAlpha = 0.95;
+      } else if (tool === 'pen') {
+        ctx.strokeStyle = colorEl.value;
+        ctx.lineWidth = Math.max(1, size * 1.4);
+        ctx.globalAlpha = 1;
+      } else if (tool === 'marker') {
+        ctx.strokeStyle = colorEl.value;
+        ctx.lineWidth = Math.max(2, size * 5);
+        ctx.globalAlpha = 0.25;
+      } else if (tool === 'fountain') {
+        ctx.strokeStyle = colorEl.value;
+        ctx.lineWidth = Math.max(1, size * 2);
+        ctx.shadowBlur = 2;
+        ctx.shadowColor = colorEl.value;
+      } else if (tool === 'crayon') {
+        ctx.lineWidth = Math.max(2, size * 3);
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = createCrayonPattern(colorEl.value);
+      }
+    }
+
+    function setEraserMode(){
+      erasing = true;
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineWidth = Math.max(4, Number(sizeEl.value) * 6);
+    }
+
+    // Drawing handlers
+    function pointerDown(e){
+      if (!scribbleActive) return;
+      e.preventDefault();
+      pushHistory();
+      drawing = true;
+      if (erasing) setEraserMode(); else setDrawingTool();
+      const p = getPointerPos(e);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+    }
+    function pointerMove(e){
+      if (!scribbleActive || !drawing) return;
+      e.preventDefault();
+      const p = getPointerPos(e);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+    }
+    function pointerUp(e){
+      if (!scribbleActive) return;
+      drawing = false;
+      ctx.beginPath();
+    }
+
+    // Attach events (mouse + touch)
+    overlay.addEventListener('mousedown', pointerDown);
+    overlay.addEventListener('mousemove', pointerMove);
+    overlay.addEventListener('mouseup', pointerUp);
+    overlay.addEventListener('mouseleave', pointerUp);
+    overlay.addEventListener('touchstart', pointerDown, {passive:false});
+    overlay.addEventListener('touchmove', pointerMove, {passive:false});
+    overlay.addEventListener('touchend', pointerUp);
+
+    // Toggle scribble overlay on/off
+    toggleScribbleBtn.addEventListener('click', () => {
+      scribbleActive = !scribbleActive;
+      if (scribbleActive) {
+        // enable drawing
+        overlay.style.pointerEvents = 'auto';
+        scribbleControls.style.visibility = 'visible';
+        // restore saved image if exists
+        const saved = localStorage.getItem('scribble-image');
+        if (saved) {
+          const img = new Image();
+          img.onload = () => {
+            // ensure overlay sized
+            setOverlaySize();
+            const dpr = window.devicePixelRatio || 1;
+            ctx.clearRect(0,0,overlay.width,overlay.height);
+            ctx.drawImage(img, 0, 0, overlay.width / dpr, overlay.height / dpr);
+          };
+          img.src = saved;
+        } else {
+          // ensure canvas is sized
+          setOverlaySize();
+        }
+        // show controls
+        scribbleControls.setAttribute('aria-hidden','false');
+      } else {
+        // disable drawing & save scribble
+        overlay.style.pointerEvents = 'none';
+        scribbleControls.style.visibility = 'hidden';
+        scribbleControls.setAttribute('aria-hidden','true');
+        try { localStorage.setItem('scribble-image', overlay.toDataURL()); } catch(e){}
+      }
+    });
+
+    // scribble control buttons
+    eraserBtn.addEventListener('click', () => { setEraserMode(); });
+    undoBtn.addEventListener('click', undoScribble);
+    clearBtn.addEventListener('click', () => {
+      if (confirm('Clear all scribbles?')) {
+        pushHistory();
+        ctx.clearRect(0,0,overlay.width, overlay.height);
+      }
+    });
+
+    // update tool on change
+    toolEl.addEventListener('change', () => { erasing = false; setDrawingTool(); });
+    colorEl.addEventListener('change', () => { if (!erasing) setDrawingTool(); });
+    sizeEl.addEventListener('change', () => { if (!erasing) setDrawingTool(); });
+
+    // periodic autosave of scribbles
+    setInterval(() => {
+      try { localStorage.setItem('scribble-image', overlay.toDataURL()); } catch(e){}
+    }, 2000);
+
+    // restore saved scribble on load if present
+    const savedScrib = localStorage.getItem('scribble-image');
+    if (savedScrib) {
+      const img = new Image();
+      img.onload = () => {
+        setTimeout(() => {
+          setOverlaySize();
+          const dpr = window.devicePixelRatio || 1;
+          ctx.drawImage(img, 0, 0, overlay.width / dpr, overlay.height / dpr);
+        }, 200);
+      };
+      img.src = savedScrib;
+    }
+
+    /***************************
+     *  EXPORT MENU (PDF/PNG/JPG + scribble-only)
+     ***************************/
+    const exportPngBtn = document.getElementById('exportPng');
+    const exportJpgBtn = document.getElementById('exportJpg');
+    const exportPdfBtn = document.getElementById('exportPdf');
+    const exportScribbleBtn = document.getElementById('exportScribble');
+
+    // toggle export dropdown
+    exportBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      exportDropdown.style.display = exportDropdown.style.display === 'block' ? 'none' : 'block';
+    });
+    document.addEventListener('click', (e) => {
+      if (!exportDropdown.contains(e.target) && e.target !== exportBtn) exportDropdown.style.display = 'none';
+    });
+
+    // Capture editor-wrap using html2canvas (captures overlay canvas too)
+    async function captureEditorAsCanvas(){
+      // Ensure overlay is visible in DOM (even if pointerEvents none)
+      // Wait a tick so layout is stable
+      await new Promise(r => setTimeout(r, 50));
+      return await html2canvas(document.getElementById('editor-wrap'), {
+        backgroundColor: null,
+        scale: Math.min(window.devicePixelRatio || 1, 2),
+        useCORS: true,
+        logging: false
+      });
+    }
+
+    function downloadDataURL(dataUrl, filename){
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    function downloadBlob(blob, filename){
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    exportPngBtn.addEventListener('click', async () => {
+      exportDropdown.style.display = 'none';
+      const c = await captureEditorAsCanvas();
+      c.toBlob((blob) => downloadBlob(blob, 'notes.png'), 'image/png');
+    });
+
+    exportJpgBtn.addEventListener('click', async () => {
+      exportDropdown.style.display = 'none';
+      const c = await captureEditorAsCanvas();
+      c.toBlob((blob) => downloadBlob(blob, 'notes.jpg'), 'image/jpeg');
+    });
+
+    exportPdfBtn.addEventListener('click', async () => {
+      exportDropdown.style.display = 'none';
+      const c = await captureEditorAsCanvas();
+      const imgData = c.toDataURL('image/jpeg', 0.95);
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ unit:'px', format: 'a4' }); // px units
+      const pdfW = pdf.internal.pageSize.getWidth();
+      const pdfH = pdf.internal.pageSize.getHeight();
+      // Fit image to page keeping aspect
+      const ratio = Math.min(pdfW / c.width, pdfH / c.height);
+      const imgW = c.width * ratio;
+      const imgH = c.height * ratio;
+      const x = (pdfW - imgW) / 2;
+      const y = (pdfH - imgH) / 2;
+      pdf.addImage(imgData, 'JPEG', x, y, imgW, imgH);
+      pdf.save('notes.pdf');
+    });
+
+    // scribble-only export
+    exportScribbleBtn.addEventListener('click', () => {
+      exportDropdown.style.display = 'none';
+      try {
+        const data = overlay.toDataURL('image/png');
+        downloadDataURL(data, 'scribble.png');
+      } catch(e){ alert('Nothing to export or browser blocked.'); }
+    });
+
+    // Save button — persists quill delta and scribble to localStorage
+    saveBtn.addEventListener('click', () => {
+      try {
+        localStorage.setItem('quill-delta', JSON.stringify(quill.getContents()));
+        localStorage.setItem('scribble-image', overlay.toDataURL());
+        alert('Saved locally in this browser.');
+      } catch(e){ alert('Save failed: ' + (e.message || e)); }
+    });
+
+    // Close export dropdown on escape
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') exportDropdown.style.display = 'none';
+    });
+
+    // Ensure overlay sized correctly after everything loaded
+    window.addEventListener('load', () => { setTimeout(setOverlaySize, 120); });
+
+  </script>
+</body>
+</html>
